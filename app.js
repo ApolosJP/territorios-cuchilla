@@ -180,8 +180,8 @@ function renderHeader() {
 function martesDe(f) { const d = parseF(f), w = d.getDay(); return sumarDias(f, w === 0 ? 2 : w === 1 ? 1 : 2 - w); } // martes de esa semana (lunes y domingo → martes siguiente)
 function domingoDe(f) { const w = parseF(f).getDay(); return sumarDias(f, (7 - w) % 7); }
 function progVacio(tipo, fecha) {
-  if (tipo === 'semanal') return { martes: martesDe(fecha || hoy()), nota: '', filas: PROG.semanal.filas.map(r => ({ k: r.k, hora: r.h, encuentro: '', capitan: '', mz: [], publica: false, estado: '' })) };
-  return { fecha: domingoDe(fecha || hoy()), capitan: '', nota: '', filas: PROG.domingo.filas.map(r => ({ k: r.k, hora: r.h, encuentro: '', mz: [], publica: false, estado: '' })) };
+  if (tipo === 'semanal') return { martes: martesDe(fecha || hoy()), nota: '', filas: PROG.semanal.filas.map(r => ({ k: r.k, hora: r.h, encuentro: '', capitan: '', mz: [], publica: false, carta: false, nota: '', estado: '' })) };
+  return { fecha: domingoDe(fecha || hoy()), capitan: '', nota: '', filas: PROG.domingo.filas.map(r => ({ k: r.k, hora: r.h, encuentro: '', mz: [], publica: false, carta: false, nota: '', estado: '' })) };
 }
 let P;
 try { P = JSON.parse(LS.getItem('territorio_prog')); } catch { P = null; }
@@ -340,6 +340,7 @@ function clicManzana(id, ev) {
   if (S.asignar) {
     const { tipo, k } = S.asignar, fila = filaDe(tipo, k);
     if (fila.mz.includes(id)) fila.mz = fila.mz.filter(x => x !== id);
+    else if (fila.carta) { toast(`${filaDef(tipo, k).d} tiene Predicación por carta: no se le pueden asignar manzanas`); return; }
     else { P[tipo].filas.forEach(r => { r.mz = r.mz.filter(x => x !== id); }); fila.mz.push(id); fila.mz.sort(natural); fila.estado = ''; }
     guardarProg(tipo); pintarBordes(); renderAsigBar(); renderProg();
     return;
@@ -625,13 +626,15 @@ function renderProg() {
       <td data-l="Punto de encuentro"><input type="text" list="dlEncuentro" data-campo="encuentro" data-k="${d.k}" value="${esc(r.encuentro)}" placeholder="Lugar"></td>
       ${cap}
       <td data-l="Territorio" class="terr">
-        <div class="chips">${r.publica ? `<span class="chip pub">📢 Predicación pública<button data-pubprog="${t}|${d.k}" aria-label="Quitar">×</button></span>` : ''}${r.mz.map(id => `<span class="chip ${hecho ? 'ya' : ''}">${esc(id)}${hecho ? '' : `<button data-quitarprog="${t}|${d.k}|${esc(id)}" aria-label="Quitar">×</button>`}</span>`).join('')}${!r.mz.length && !r.publica ? '<span class="hint">Sin territorio asignado</span>' : ''}</div>
+        <div class="chips">${r.publica ? `<span class="chip pub">📢 Predicación pública<button data-pubprog="${t}|${d.k}" aria-label="Quitar">×</button></span>` : ''}${r.carta ? `<span class="chip carta">✉️ Predicación por carta<button data-cartaprog="${t}|${d.k}" aria-label="Quitar">×</button></span>` : ''}${r.mz.map(id => `<span class="chip ${hecho ? 'ya' : ''}">${esc(id)}${hecho ? '' : `<button data-quitarprog="${t}|${d.k}|${esc(id)}" aria-label="Quitar">×</button>`}</span>`).join('')}${!r.mz.length && !r.publica && !r.carta ? '<span class="hint">Sin territorio asignado</span>' : ''}</div>
         <div class="acts">
-          ${r.publica ? '' : `<button class="btn sm" data-pubprog="${t}|${d.k}" title="Agregar Predicación pública a este día">📢 Predicación pública</button>`}
-          ${hecho ? `<span class="ok">✓ Manzanas registradas como visitadas</span>` : `<button class="btn sm" data-asigprog="${t}|${d.k}">📍 Asignar en mapa</button>
+          ${r.publica || r.carta ? '' : `<button class="btn sm" data-pubprog="${t}|${d.k}" title="Agregar Predicación pública a este día">📢 Predicación pública</button>`}
+          ${r.carta || r.publica || r.mz.length ? '' : `<button class="btn sm" data-cartaprog="${t}|${d.k}" title="Agregar Predicación por carta a este día">✉️ Predicación por carta</button>`}
+          ${r.carta && !r.mz.length ? '<span class="hint">Predicación por carta no se combina con otras opciones.</span>' : hecho ? `<span class="ok">✓ Manzanas registradas como visitadas</span>` : `${r.carta ? '' : `<button class="btn sm" data-asigprog="${t}|${d.k}">📍 Asignar en mapa</button>`}
           <button class="btn sm" data-visprog="${t}|${d.k}" ${r.mz.length ? '' : 'disabled'}>✓ Visitadas</button>
           <button class="btn sm dan" data-novisprog="${t}|${d.k}" ${r.mz.length ? '' : 'disabled'}>✗ No visitadas</button>`}
         </div>
+        <textarea class="notadia" data-campo="notaDia" data-k="${d.k}" rows="2" placeholder="Nota de ${d.d.toLowerCase()} (aparece al pie de su mini mapa en el PDF)">${esc(r.nota || '')}</textarea>
       </td></tr>`;
   }).join('');
   $('#progHoja').innerHTML = `
@@ -664,6 +667,7 @@ function initProg() {
     }
     const campo = el.dataset.campo; if (!campo) return;
     if (campo === 'nota') { P[t].nota = el.value.trim(); }
+    else if (campo === 'notaDia') { filaDe(t, el.dataset.k).nota = el.value.trim(); }
     else if (campo === 'capitanDom') { P.domingo.capitan = el.value.trim(); recordarNombre('capitanes', P.domingo.capitan); }
     else {
       const r = filaDe(t, el.dataset.k); r[campo] = el.value.trim();
@@ -675,8 +679,13 @@ function initProg() {
   hoja.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.quitarprog) { const [t, k, id] = b.dataset.quitarprog.split('|'); const r = filaDe(t, k); r.mz = r.mz.filter(x => x !== id); guardarProg(t); renderProg(); pintarBordes(); return; }
-    if (b.dataset.pubprog) { const [t, k] = b.dataset.pubprog.split('|'); const r = filaDe(t, k); r.publica = !r.publica; guardarProg(t); renderProg(); return; }
-    if (b.dataset.asigprog) { const [t, k] = b.dataset.asigprog.split('|'); ir('mapa'); setAsignar({ tipo: t, k }); return; }
+    if (b.dataset.cartaprog) { const [t, k] = b.dataset.cartaprog.split('|'); const r = filaDe(t, k);
+      if (!r.carta && (r.publica || r.mz.length)) { toast('Para usar Predicación por carta, primero quita las manzanas y la Predicación pública de este día'); return; }
+      r.carta = !r.carta; guardarProg(t); renderProg(); return; }
+    if (b.dataset.pubprog) { const [t, k] = b.dataset.pubprog.split('|'); const r = filaDe(t, k);
+      if (!r.publica && r.carta) { toast('Predicación por carta no se combina con otras opciones'); return; }
+      r.publica = !r.publica; guardarProg(t); renderProg(); return; }
+    if (b.dataset.asigprog) { const [t, k] = b.dataset.asigprog.split('|'); if (filaDe(t, k).carta) { toast('Predicación por carta no se combina con manzanas'); return; } ir('mapa'); setAsignar({ tipo: t, k }); return; }
     if (b.dataset.visprog) {
       const [t, k] = b.dataset.visprog.split('|'), r = filaDe(t, k), d = filaDef(t, k), f = fechaFila(t, k);
       if (f > hoy() && !confirm(`${d.d} (${fmtF(f)}) todavía no llega. ¿Registrar las manzanas como visitadas de todos modos?`)) return;
@@ -766,7 +775,7 @@ async function construirPDF(tipo) {
     const row = [{ content: dia, styles: { fontStyle: 'bold' } }, r.encuentro || ''];
     if (tipo === 'semanal') row.push(r.capitan || '');
     else if (i === 0) row.push({ content: pr.capitan || '', rowSpan: 3, styles: { valign: 'middle', halign: 'center' } });
-    row.push([r.publica ? 'Predicación pública' : '', r.mz.join(', ')].filter(Boolean).join('\n'));
+    row.push([r.publica ? 'Predicación pública' : '', r.carta ? 'Predicación por carta' : '', r.mz.join(', ')].filter(Boolean).join('\n'));
     return row;
   });
   doc.autoTable({
@@ -787,9 +796,9 @@ async function construirPDF(tipo) {
     doc.setFont('helvetica', 'bold'); doc.text('Nota:', M + 4, y0 + 6.5);
     doc.setFont('helvetica', 'normal'); doc.text(lineas, M + 4, y0 + 12);
   }
-  const dias = cfg.filas.filter(d => filaDe(tipo, d.k).mz.length);
+  const dias = cfg.filas.filter(d => { const r = filaDe(tipo, d.k); return r.mz.length || r.nota; });
   doc.setPage(1); doc.setFontSize(8.5); doc.setTextColor(120);
-  doc.text(`Generado el ${fmtF(hoy())}${dias.length ? ' · En las hojas siguientes: mapa, casas marcadas y notas de cada día.' : ''}`, M, H - 10); doc.setTextColor(0);
+  doc.text(`Generado el ${fmtF(hoy())}${dias.length ? ' · En las hojas siguientes: mapa, notas del día, casas marcadas y notas de cada día.' : ''}`, M, H - 10); doc.setTextColor(0);
   doc.setPage(doc.getNumberOfPages());
 
   // ---- Hojas siguientes: un mini mapa por día con sus casas marcadas y notas
@@ -799,13 +808,26 @@ async function construirPDF(tipo) {
     doc.setFillColor(d.c); doc.rect(M, 12, 3, 13, 'F');
     doc.setFont('helvetica', 'bold'); doc.setFontSize(15);
     doc.text(`${d.d}${tipo === 'semanal' ? ' ' + fmtCorta(f) : ''} · ${hora(r.hora)}`, M + 6, 17.5);
-    doc.setFontSize(11); doc.text(`Territorio: ${r.mz.join(', ')}${r.publica ? '  ·  Predicación pública' : ''}`, M + 6, 23.5);
+    const terr = [r.mz.length ? r.mz.join(', ') : '', r.publica ? 'Predicación pública' : '', r.carta ? 'Predicación por carta' : ''].filter(Boolean).join('  ·  ') || '—';
+    doc.setFontSize(11); doc.text(`Territorio: ${terr}`, M + 6, 23.5);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(90);
     const cap = tipo === 'semanal' ? r.capitan : pr.capitan;
     doc.text([r.encuentro && 'Punto de encuentro: ' + r.encuentro, cap && 'Capitán: ' + cap].filter(Boolean).join('   ·   ') || ' ', M + 6, 29); doc.setTextColor(0);
-    const img = mapaCanvas(tipo, r.mz), iw = W - 2 * M, ih = Math.min(120, iw * img.h / img.w), iw2 = ih * img.w / img.h;
-    doc.addImage(img.url, 'JPEG', M + (iw - iw2) / 2, 33, iw2, ih, undefined, 'FAST'); doc.setDrawColor(180); doc.rect(M + (iw - iw2) / 2, 33, iw2, ih);
-    let y = 33 + ih + 8;
+    let y = 33;
+    if (r.mz.length) {
+      const img = mapaCanvas(tipo, r.mz), iw = W - 2 * M, ih = Math.min(120, iw * img.h / img.w), iw2 = ih * img.w / img.h;
+      doc.addImage(img.url, 'JPEG', M + (iw - iw2) / 2, y, iw2, ih, undefined, 'FAST'); doc.setDrawColor(180); doc.rect(M + (iw - iw2) / 2, y, iw2, ih);
+      y += ih + 5;
+    }
+    if (r.nota) { // nota del día, al pie del mini mapa
+      doc.setFontSize(10.5); const lineas = doc.splitTextToSize(r.nota, W - 2 * M - 8), alto = 8.5 + lineas.length * 4.8;
+      doc.setDrawColor(150); doc.setFillColor(247, 247, 245); doc.roundedRect(M, y, W - 2 * M, alto, 2, 2, 'FD');
+      doc.setFont('helvetica', 'bold'); doc.text(`Nota de ${d.d.toLowerCase()}:`, M + 4, y + 6);
+      doc.setFont('helvetica', 'normal'); doc.text(lineas, M + 4, y + 11.2);
+      y += alto + 5;
+    }
+    y += 3;
+    if (!r.mz.length) return;
     const ns = notasDe(r.mz), casas = ns.filter(n => n.tipo === 'casa'), notas = ns.filter(n => n.tipo === 'nota');
     const tabla = (titulo, head, rows, widths) => {
       if (y > H - 40) { doc.addPage(); y = 18; }
@@ -827,7 +849,7 @@ async function construirPDF(tipo) {
 }
 
 async function enviarPDF(tipo, modo) {
-  const sinMz = PROG[tipo].filas.every(d => !filaDe(tipo, d.k).mz.length && !filaDe(tipo, d.k).publica);
+  const sinMz = PROG[tipo].filas.every(d => { const r = filaDe(tipo, d.k); return !r.mz.length && !r.publica && !r.carta; });
   if (sinMz && !confirm('No hay territorios asignados. ¿Generar el PDF de todos modos?')) return;
   let doc;
   try { doc = await construirPDF(tipo); } catch (e) { toast(e.message, 5000); return; }
